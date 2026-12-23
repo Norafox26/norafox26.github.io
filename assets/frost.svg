@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 6" preserveAspectRatio="none" fill="url(#ice)">
+<style>#drift{display:none}#drift:target{display:block}#drift:target+path{display:none}</style>
+<linearGradient id="ice" x2="0" y2="1"><stop stop-color="white"/><stop offset=".65" stop-color="#f6fcff"/><stop offset="1" stop-color="#bcd7ef"/></linearGradient>
+<path id="drift" d="M0 5Q5 1 14 3T28 2Q32 0 39 2T55 3L71 2Q80 0 86 2T106 3Q110 1 120 2T140 2Q154 1 160 5Q130 4 112 5T70 5T0 5"/>
+<path d="M0 5Q9 0 18 2T38 2L46 3Q53 1 63 3T80 2L94 3Q112 -1 123 2T142 2Q151 1 160 5Q146 4 135 5T97 5T53 5T0 5"/>
+</svg>
