@@ -3,12 +3,68 @@
   const { $, reduced, dialog } = window.NorafoxCore;
   const notes = (window.FOX_CONTENT?.posts || []).filter((n) => n.published !== false);
 
+  const portraitRequests = new WeakMap();
+  const warmed = new Set();
+  function warmPortrait(src) {
+    const connection = navigator.connection;
+    if (!src || warmed.has(src) || warmed.size >= 2 || document.hidden ||
+        connection?.saveData || /(^|-)2g$/.test(connection?.effectiveType || '')) return;
+    warmed.add(src);
+    const image = new Image();
+    image.fetchPriority = 'low';
+    image.addEventListener('error', () => warmed.delete(src), { once: true });
+    image.src = src;
+  }
+
+  function showPortrait(image, src, name) {
+    const request = {};
+    portraitRequests.set(image, request);
+    let status = image.nextElementSibling;
+    if (!status?.classList.contains('portrait-status')) {
+      status = document.createElement('span');
+      status.className = 'portrait-status';
+      status.setAttribute('role', 'status');
+      image.after(status);
+    }
+    image.dataset.portraitState = 'loading';
+    image.alt = name;
+    status.textContent = `${name} · 加载中`;
+    image.fetchPriority = 'high';
+    image.src = src;
+    const settle = (ready) => {
+      if (!image.isConnected || portraitRequests.get(image) !== request) return;
+      image.dataset.portraitState = ready ? 'ready' : 'failed';
+      status.textContent = ready ? '' : `${name} · 暂无法显示`;
+      image.dispatchEvent(new Event('portraitsettled'));
+    };
+    if (image.decode) return image.decode().then(() => settle(true), () => settle(false));
+    return new Promise((resolve) => {
+      const finish = () => {
+        image.removeEventListener('load', finish);
+        image.removeEventListener('error', finish);
+        settle(image.naturalWidth > 0);
+        resolve();
+      };
+      if (image.complete) finish();
+      else {
+        image.addEventListener('load', finish);
+        image.addEventListener('error', finish);
+      }
+    });
+  }
+
+  function afterFirstPaint(callback) {
+    requestAnimationFrame(() => requestAnimationFrame(callback));
+  }
+
 const createFoxPages = ({ route, routeNav, collection, esc, hideCursor }) => {
   /* 第五版：角色、风铃与可归位的稿件浏览器。 */
   const profiles = window.FOX_CONTENT.characters;
   let lifted = false,
     disposeLift = () => {};
-  function forestScene(kind) {
+  const forestCache = new Map();
+  function forestDrawing(kind) {
+    if (forestCache.has(kind)) return forestCache.get(kind);
     let seed = 31;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
@@ -43,7 +99,12 @@ const createFoxPages = ({ route, routeNav, collection, esc, hideCursor }) => {
       }
       wood += `<g opacity="${[0.16, 0.28, 0.62][layer]}" ${layer === 0 ? 'filter="url(#forest-blur)"' : ''}>${trees}</g>`;
     }
-    return `<div class="forest-scene ${kind}" aria-hidden="true"><div class="forest-sun"></div><svg class="forest-drawing" viewBox="0 0 1440 850" preserveAspectRatio="xMidYMid slice"><defs><filter id="forest-blur"><feGaussianBlur stdDeviation="3"/></filter></defs>${wood}</svg><div class="forest-mist"></div><div class="forest-ground"></div><div class="forest-rays"></div>${Array.from({ length: 16 }, (_, i) => `<b class="forest-speck" style="left:${(i * 7) % 100}%;top:${(i * 23) % 100}%;animation-delay:-${i * 1.7}s"></b>`).join('')}</div>`;
+    const drawing = `<svg class="forest-drawing" viewBox="0 0 1440 850" preserveAspectRatio="xMidYMid slice"><defs><filter id="forest-blur"><feGaussianBlur stdDeviation="3"/></filter></defs>${wood}</svg>`;
+    forestCache.set(kind, drawing);
+    return drawing;
+  }
+  function forestScene(kind) {
+    return `<div class="forest-scene ${kind}" aria-hidden="true"><div class="forest-sun"></div><div class="forest-mist"></div><div class="forest-ground"></div><div class="forest-rays"></div>${Array.from({ length: 16 }, (_, i) => `<b class="forest-speck" style="left:${(i * 7) % 100}%;top:${(i * 23) % 100}%;animation-delay:-${i * 1.7}s"></b>`).join('')}</div>`;
   }
   function renderProfile(id) {
     const p = profiles[id];
@@ -52,7 +113,12 @@ const createFoxPages = ({ route, routeNav, collection, esc, hideCursor }) => {
     route.innerHTML =
       forestScene(id) +
       routeNav('CHARACTER / ' + p.name, '#/oc') +
-      `<section class="profile-main"><div class="profile-portrait"><span class="profile-seal">${esc(p.label)}</span><img src="${p.hero}" alt="${esc(p.name)}立绘" draggable="false"></div><article class="profile-copy"><span class="route-kicker">野狐云集 / ${id === 'nora' ? '01' : '02'}</span><h1>${esc(p.name)}</h1><dl><div><dt>姓名</dt><dd>${esc(p.name)}</dd></div><div><dt>种族</dt><dd>${esc(p.species)}</dd></div><div><dt>生日</dt><dd>${esc(p.birthday)}</dd></div><div><dt>喜好</dt><dd>${esc(p.likes)}</dd></div></dl><div class="profile-story">${p.text.map((t) => '<p>' + esc(t) + '</p>').join('')}</div></article></section><section class="portrait-archive"><header><div><small>PORTRAITS / FRAGMENTS</small><h2>关于${esc(p.name)}的片刻</h2></div><button class="pill strip-pause" aria-pressed="false">暂停流动 Ⅱ</button></header><div class="portrait-strip" tabindex="0" aria-label="${esc(p.name)}稿件横向展示"><div class="portrait-track">${[0, 1, 2].map((rep) => `<div class="portrait-group" ${rep !== 1 ? 'aria-hidden="true"' : ''}>${p.images.map((src, i) => `<button class="portrait-item" ${rep !== 1 ? 'tabindex="-1"' : ''} aria-label="查看${esc(p.name)}稿件${i + 1}"><img src="${src}" alt="${esc(p.name)}稿件 ${i + 1}" draggable="false"><span>${String(i + 1).padStart(2, '0')} / ${esc(p.name)}</span></button>`).join('')}</div>`).join('')}</div></div></section>`;
+      `<section class="profile-main"><div class="profile-portrait"><span class="profile-seal">${esc(p.label)}</span><img alt="" draggable="false"></div><article class="profile-copy"><span class="route-kicker">野狐云集 / ${id === 'nora' ? '01' : '02'}</span><h1>${esc(p.name)}</h1><dl><div><dt>姓名</dt><dd>${esc(p.name)}</dd></div><div><dt>种族</dt><dd>${esc(p.species)}</dd></div><div><dt>生日</dt><dd>${esc(p.birthday)}</dd></div><div><dt>喜好</dt><dd>${esc(p.likes)}</dd></div></dl><div class="profile-story">${(p.text ?? []).map((t) => '<p>' + esc(t) + '</p>').join('')}</div></article></section><section class="portrait-archive"><header><div><small>PORTRAITS / FRAGMENTS</small><h2>关于${esc(p.name)}的片刻</h2></div><button class="pill strip-pause" aria-pressed="false">暂停流动 Ⅱ</button></header><div class="portrait-strip" tabindex="0" aria-label="${esc(p.name)}稿件横向展示"><div class="portrait-track">${[0, 1, 2].map((rep) => `<div class="portrait-group" ${rep !== 1 ? 'aria-hidden="true"' : ''}>${p.images.map((src, i) => `<button class="portrait-item" ${rep !== 1 ? 'tabindex="-1"' : ''} aria-label="查看${esc(p.name)}稿件${i + 1}"><img src="${src}" loading="lazy" decoding="async" fetchpriority="low" alt="${esc(p.name)}稿件 ${i + 1}" draggable="false"><span>${String(i + 1).padStart(2, '0')} / ${esc(p.name)}</span></button>`).join('')}</div>`).join('')}</div></div></section>`;
+    showPortrait(route.querySelector('.profile-portrait img'), p.hero, p.name + '立绘');
+    const sun = route.querySelector('.forest-sun');
+    afterFirstPaint(() => {
+      if (route.contains(sun)) sun.insertAdjacentHTML('afterend', forestDrawing(id));
+    });
     const strip = route.querySelector('.portrait-strip'),
       track = strip.firstElementChild,
       group = track.firstElementChild,
@@ -362,7 +428,19 @@ const startNorafox = (createFolio) => {
   let cleanup = () => {};
   const pages = createFoxPages({ route, routeNav, collection, esc, hideCursor });
   const { profiles, renderProfile, renderChimes, liftArtwork } = pages;
-  const folio = createFolio(route, profiles);
+  const folio = createFolio(route, profiles, { showPortrait, warmPortrait });
+  const characterLink = $('#character');
+  const warmFolio = () => warmPortrait(profiles.nora.hero);
+  characterLink.addEventListener('pointerenter', warmFolio);
+  characterLink.addEventListener('focusin', warmFolio);
+  characterLink.addEventListener('pointerdown', warmFolio);
+  const warmHome = () => {
+    const warm = () => { if (route.hidden) warmFolio(); };
+    if (window.requestIdleCallback) requestIdleCallback(warm);
+    else afterFirstPaint(warm);
+  };
+  if (document.readyState === 'complete') warmHome();
+  else window.addEventListener('load', warmHome, { once: true });
   function renderRoute() {
     pages.disposeLift();
     cleanup();

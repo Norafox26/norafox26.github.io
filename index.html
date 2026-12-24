@@ -8,10 +8,27 @@
   <meta name="description" content="Yeliang 的个人角落：原创角色、稿件、随笔与日常链接。">
   <title>Yeliang · 此间有狐</title>
   <link rel="icon" href="assets/brand-maple.svg" type="image/svg+xml">
+  <!-- font-preloads:start -->
+  <script>
+    (() => {
+      const path = location.hash.replace(/^#\/?/, '');
+      if (path && path !== 'home') return;
+      for (const href of ["assets/font-moon-first-1bee2951bbb8.woff2", "assets/font-dragon-first-a566c2b1bfa8.woff2", "assets/font-guyun-first-ba7809ca11bb.woff2", "assets/intro.woff2", "assets/clock-guyun.woff2"]) {
+        const link = document.createElement('link');
+        link.rel = 'preload';
+        link.as = 'font';
+        link.type = 'font/woff2';
+        link.crossOrigin = 'anonymous';
+        link.href = href;
+        document.head.appendChild(link);
+      }
+    })();
+  </script>
+  <!-- font-preloads:end -->
   <link rel="stylesheet" href="styles-base.css">
   <link rel="stylesheet" href="styles-folio.css">
   <link rel="stylesheet" href="styles-controls.css">
-  <link rel="stylesheet" href="fonts-generated.css?v=e8e5d8298276">
+  <link rel="stylesheet" href="fonts-generated.css?v=fd9a3413c8c6">
   <script src="content.js"></script>
 </head>
 

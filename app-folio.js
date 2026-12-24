@@ -3,7 +3,7 @@
   const { $, reduced } = window.NorafoxCore;
   const startNorafox = window.startNorafox;
 
-startNorafox((route, profiles) => {
+startNorafox((route, profiles, { showPortrait, warmPortrait }) => {
   let selected = 0,
     returning = false;
   const motion = reduced;
@@ -67,6 +67,8 @@ startNorafox((route, profiles) => {
   }
   function clearFlight(flight) {
     if (!flight || flight !== activeFlight) return;
+    clearTimeout(flight.timeout);
+    flight.hero.removeEventListener('portraitsettled', flight.release);
     flight.clone.remove();
     flight.hero.style.visibility = flight.visibility;
     activeFlight = null;
@@ -94,16 +96,18 @@ startNorafox((route, profiles) => {
   const offset = (a, b) =>
     `${a.x - b.x + (a.width - b.width) / 2}px ${a.y - b.y + (a.height - b.height) / 2}px`;
   function transition(renderPage) {
-    const portrait = $('.hero, .profile-portrait img');
+    const source = $('.hero, .profile-portrait img');
+    const portrait = activeFlight?.clone || source;
     const back = location.hash === '#/oc' && !!$('.profile-portrait');
-    if (back) selected = Number(route.classList.contains('hui'));
+    if (back && !ids.includes(history.state?.folioChoice)) selected = Number(route.classList.contains('hui'));
     const entering = $('.folio-main .hero') && /^#\/oc\/(nora|hui)$/.test(location.hash);
     if (!portrait || motion.matches || (!back && !entering)) {
       stopMotion();
       return renderPage();
     }
     // Capture live bounds before cancelling an interrupted trip.
-    const from = (activeFlight?.clone || portrait).getBoundingClientRect();
+    const from = portrait.getBoundingClientRect();
+    const ready = !!activeFlight || portrait.dataset.portraitState === 'ready';
     const circle = $('.disc,[data-flight-disc]');
     const start = circle?.getBoundingClientRect();
     const paint = circle && getComputedStyle(circle).backgroundImage;
@@ -116,14 +120,16 @@ startNorafox((route, profiles) => {
       returning = false;
     }
     const hero = $(back ? '.hero' : '.profile-portrait img');
-    if (!hero || hero.src !== portrait.src) return;
+    if (!hero || hero.src !== portrait.src || !ready || hero.dataset.portraitState === 'failed') return;
     const to = hero.getBoundingClientRect();
     if (!to.width || !from.width || from.bottom < 0) return;
     const ratio = portrait.naturalWidth / portrait.naturalHeight || 1;
     const size = (r) => Math.min(r.width / ratio, r.height);
     if (!size(from) || !size(to)) return;
-    const clone = hero.cloneNode(false);
+    const clone = portrait.cloneNode(false);
+    if (!clone.complete || !clone.naturalWidth) return;
     clone.removeAttribute('id');
+    delete clone.dataset.portraitState;
     clone.className = '';
     clone.dataset.flightPortrait = '';
     clone.setAttribute('aria-hidden', 'true');
@@ -141,10 +147,14 @@ startNorafox((route, profiles) => {
       ],
       850,
     );
-    travel.finished.then(
-      () => clearFlight(trip),
-      () => clearFlight(trip),
-    );
+    const release = (trip.release = () => clearFlight(trip));
+    travel.finished.then(() => {
+      if (activeFlight !== trip) return;
+      if (hero.dataset.portraitState !== 'loading') return release();
+      // Keep the landed portrait visible until the replacement can paint.
+      hero.addEventListener('portraitsettled', release, { once: true });
+      trip.timeout = setTimeout(release, 5000);
+    }, release);
     if (back) {
       const disc = $('.disc');
       const end = disc.getBoundingClientRect();
@@ -234,11 +244,21 @@ startNorafox((route, profiles) => {
       selected = i;
       const id = ids[i],
         c = profiles[id];
+      if (location.hash === '#/oc' && history.state?.folioChoice !== id) {
+        history.replaceState({ ...history.state, folioChoice: id }, '');
+      }
       $('.folio-main').classList.toggle('hui', !!i);
       const leafSrc = i ? 'assets/hui-leaf.svg' : 'assets/brand-maple.svg';
       route.querySelectorAll('.leaf').forEach((leaf) => (leaf.src = leafSrc));
-      $('.hero').src = c.hero;
-      $('.hero').alt = c.name;
+      const hero = $('.hero');
+      showPortrait(hero, c.hero, c.name).then(() => {
+        if (!route.contains(hero) || selected !== i || hero.dataset.portraitState !== 'ready') return;
+        const warm = () => {
+          if (route.contains(hero) && selected === i) warmPortrait(profiles[ids[1 - i]].hero);
+        };
+        if (window.requestIdleCallback) requestIdleCallback(warm);
+        else setTimeout(warm, 0);
+      });
       $('.side').textContent = c.label;
       route
         .querySelectorAll('.choices button')
@@ -250,7 +270,8 @@ startNorafox((route, profiles) => {
       name.textContent = c.name;
       $('h1').replaceChildren(name, seal);
       route.querySelectorAll('.summary p').forEach((p, j) => {
-        p.textContent = profiles[ids[j ? 1 - i : i]].text[0].split('。')[0] + '。';
+        const summary = profiles[ids[j ? 1 - i : i]].text?.[0]?.split('。')[0].trim();
+        p.textContent = summary ? summary + '。' : '';
       });
       $('.cta').href = '#/oc/' + id;
       if (!returning) {
@@ -258,12 +279,19 @@ startNorafox((route, profiles) => {
         enter($('.bio'));
       }
     }
-    cover(selected);
-    new Image().src = profiles[ids[1 - selected]].hero;
+    const saved = ids.indexOf(history.state?.folioChoice);
+    cover(saved < 0 ? selected : saved);
+
+    function choose(i, direction) {
+      if (i === selected) return;
+      cover(i, direction);
+    }
     route.querySelectorAll('.choices button').forEach((button, i) => {
-      button.onclick = () => {
-        if (i !== selected) cover(i, i ? 1 : -1);
-      };
+      const warmChoice = () => { if (selected !== i) warmPortrait(profiles[ids[i]].hero); };
+      button.addEventListener('pointerenter', warmChoice);
+      button.addEventListener('focus', warmChoice);
+      button.addEventListener('pointerdown', warmChoice);
+      button.onclick = () => choose(i, i ? 1 : -1);
       button.onkeydown = (e) => {
         if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
         e.preventDefault();
@@ -285,7 +313,7 @@ startNorafox((route, profiles) => {
       const dx = e.clientX - start.clientX,
         dy = e.clientY - start.clientY;
       start = null;
-      if (Math.abs(dx) > Math.max(48, 2 * Math.abs(dy))) cover(1 - selected, -Math.sign(dx));
+      if (Math.abs(dx) > Math.max(48, 2 * Math.abs(dy))) choose(1 - selected, -Math.sign(dx));
     };
   }
   return { render, transition, takeGalleryLink, enterGallery, stopMotion };
